@@ -1,5 +1,6 @@
 const express = require('express');
 const dotenv = require('dotenv');
+const path = require('path');
 
 dotenv.config();
 
@@ -52,6 +53,11 @@ app.use(express.json());
 // ── Health check ─────────────────────────────────────────────────────────────
 app.get('/', (req, res) => {
   res.json({ status: 'ok', service: 'backend-address-minuman' });
+});
+
+// ── Handover docs (Mermaid diagrams of how this service works) ───────────────
+app.get('/mermaid', (req, res) => {
+  res.sendFile(path.join(__dirname, 'docs', 'mermaid.html'));
 });
 
 // ── Routes ───────────────────────────────────────────────────────────────────

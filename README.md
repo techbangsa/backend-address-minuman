@@ -5,6 +5,11 @@ Service ini adalah backend Express untuk menyimpan dan mengatur alamat customer 
 ## Base URL (Endpoint)
 - Production: `https://backend-address-minuman.vercel.app`
 
+## Handover / How It Works
+Diagram arsitektur, multi-tenant, CORS, dan flow tiap endpoint ada di halaman `GET /mermaid`
+(`https://backend-address-minuman.vercel.app/mermaid`, atau `http://localhost:3000/mermaid` saat lokal).
+Source-nya: `docs/mermaid.html`.
+
 ## Endpoint Overview
 
 1. `GET /`

@@ -1,0 +1,710 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Backend Address — How It Works</title>
+<meta name="description" content="Dokumentasi handover backend-address-multi-merchant: arsitektur, multi-tenant, CORS, dan flow tiap endpoint.">
+<style>
+  :root {
+    --bg: #f7f7f5;
+    --surface: #ffffff;
+    --surface-2: #f0efeb;
+    --text: #1c1c1a;
+    --muted: #64635e;
+    --border: #e2e0da;
+    --accent: #2f6f5e;
+    --accent-soft: #e3efea;
+    --warn: #8a5a00;
+    --warn-soft: #fbf1dc;
+    --code-bg: #f0efeb;
+    --radius: 10px;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #151514;
+      --surface: #1e1e1c;
+      --surface-2: #262624;
+      --text: #ecebe6;
+      --muted: #a09f99;
+      --border: #34332f;
+      --accent: #7cc4ad;
+      --accent-soft: #1f3530;
+      --warn: #f0c36a;
+      --warn-soft: #3a2f17;
+      --code-bg: #262624;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #151514;
+    --surface: #1e1e1c;
+    --surface-2: #262624;
+    --text: #ecebe6;
+    --muted: #a09f99;
+    --border: #34332f;
+    --accent: #7cc4ad;
+    --accent-soft: #1f3530;
+    --warn: #f0c36a;
+    --warn-soft: #3a2f17;
+    --code-bg: #262624;
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 15px/1.6 var(--sans);
+  }
+  .layout {
+    display: grid;
+    grid-template-columns: 240px minmax(0, 1fr);
+    max-width: 1200px;
+    margin: 0 auto;
+  }
+  nav.toc {
+    position: sticky;
+    top: 0;
+    align-self: start;
+    height: 100vh;
+    overflow-y: auto;
+    padding: 32px 16px 32px 24px;
+    border-right: 1px solid var(--border);
+  }
+  nav.toc .brand { font-weight: 650; font-size: 14px; margin-bottom: 4px; }
+  nav.toc .sub { color: var(--muted); font-size: 12px; margin-bottom: 20px; }
+  nav.toc a {
+    display: block;
+    color: var(--muted);
+    text-decoration: none;
+    font-size: 13.5px;
+    padding: 5px 8px;
+    border-radius: 6px;
+  }
+  nav.toc a:hover { color: var(--text); background: var(--surface-2); }
+  main { padding: 40px 48px 96px; min-width: 0; }
+  header.hero h1 { font-size: 30px; line-height: 1.2; margin: 0 0 8px; letter-spacing: -0.01em; }
+  header.hero p { color: var(--muted); margin: 0; max-width: 680px; }
+  .pills { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+  .pill {
+    font-size: 12px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-weight: 550;
+  }
+  section { margin-top: 56px; scroll-margin-top: 24px; }
+  h2 { font-size: 21px; margin: 0 0 6px; letter-spacing: -0.005em; }
+  h2 .num { color: var(--muted); font-weight: 500; margin-right: 6px; }
+  h3 { font-size: 16px; margin: 28px 0 6px; }
+  p.lead { color: var(--muted); margin: 0 0 16px; max-width: 760px; }
+  p, li { max-width: 780px; }
+  code {
+    font-family: var(--mono);
+    font-size: 0.88em;
+    background: var(--code-bg);
+    padding: 1px 5px;
+    border-radius: 4px;
+  }
+  pre.code {
+    font-family: var(--mono);
+    font-size: 13px;
+    background: var(--code-bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 14px 16px;
+    overflow-x: auto;
+    line-height: 1.5;
+  }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 20px;
+    margin: 16px 0;
+  }
+  .diagram { overflow-x: auto; text-align: center; min-height: 60px; }
+  .diagram svg { max-width: 100%; height: auto; }
+  .diagram .loading { color: var(--muted); font-size: 13px; padding: 20px; }
+  .diagram .err { color: var(--warn); text-align: left; font-family: var(--mono); font-size: 12px; white-space: pre-wrap; }
+  details.src { margin-top: 12px; border-top: 1px dashed var(--border); padding-top: 10px; }
+  details.src summary { cursor: pointer; color: var(--muted); font-size: 12.5px; }
+  details.src pre { margin: 10px 0 0; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13.5px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+  }
+  .table-wrap { overflow-x: auto; margin: 16px 0; }
+  th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { background: var(--surface-2); font-weight: 600; font-size: 12.5px; color: var(--muted); }
+  tr:last-child td { border-bottom: 0; }
+  .callout {
+    border-left: 3px solid var(--warn);
+    background: var(--warn-soft);
+    padding: 12px 16px;
+    border-radius: 0 var(--radius) var(--radius) 0;
+    margin: 16px 0;
+  }
+  .callout strong { color: var(--warn); }
+  ol.steps li, ul.notes li { margin-bottom: 8px; }
+  .theme-toggle {
+    margin-top: 20px;
+    font: inherit;
+    font-size: 12.5px;
+    color: var(--muted);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 5px 10px;
+    cursor: pointer;
+  }
+
+  @media (max-width: 860px) {
+    .layout { grid-template-columns: 1fr; }
+    nav.toc {
+      position: static;
+      height: auto;
+      border-right: 0;
+      border-bottom: 1px solid var(--border);
+      padding: 20px 16px;
+    }
+    nav.toc .links { display: flex; flex-wrap: wrap; gap: 4px; }
+    main { padding: 28px 16px 64px; }
+    header.hero h1 { font-size: 24px; }
+  }
+</style>
+</head>
+<body>
+<div class="layout">
+  <nav class="toc">
+    <div class="brand">backend-address</div>
+    <div class="sub">Handover docs · multi-merchant</div>
+    <div class="links">
+      <a href="#ringkasan">1. Ringkasan</a>
+      <a href="#arsitektur">2. Arsitektur</a>
+      <a href="#lifecycle">3. Request lifecycle</a>
+      <a href="#tenant">4. Multi-tenant</a>
+      <a href="#cors">5. CORS</a>
+      <a href="#endpoints">6. Endpoint</a>
+      <a href="#flow-save">7. Flow /save</a>
+      <a href="#flow-address-id">8. Flow update / delete / default</a>
+      <a href="#flow-krisflyer">9. Flow KrisFlyer</a>
+      <a href="#mapping">10. Mapping alamat</a>
+      <a href="#files">11. Struktur file</a>
+      <a href="#new-merchant">12. Tambah merchant</a>
+      <a href="#run">13. Run &amp; deploy</a>
+      <a href="#gotchas">14. Catatan penting</a>
+    </div>
+    <button class="theme-toggle" id="themeToggle" type="button">Ganti tema</button>
+  </nav>
+
+  <main>
+    <header class="hero">
+      <h1>Backend Address — How It Works</h1>
+      <p>Express service yang menjadi jembatan antara Shopify theme (storefront) dan Shopify Admin GraphQL API untuk mengelola alamat customer dan metafield KrisFlyer, untuk beberapa toko Shopify sekaligus dari satu deployment.</p>
+      <div class="pills">
+        <span class="pill">Node.js + Express 5</span>
+        <span class="pill">Shopify Admin GraphQL</span>
+        <span class="pill">Multi-tenant via env</span>
+        <span class="pill">Deploy: Vercel</span>
+      </div>
+    </header>
+
+    <!-- 1 -->
+    <section id="ringkasan">
+      <h2><span class="num">1.</span>Ringkasan</h2>
+      <p class="lead">Kenapa service ini ada?</p>
+      <ul class="notes">
+        <li>Theme Shopify (Liquid/JS di browser) <strong>tidak boleh</strong> memegang Admin API token, dan Storefront API tidak bisa menulis alamat customer secara bebas maupun metafield. Jadi theme memanggil backend ini, dan backend yang memanggil Admin API.</li>
+        <li>Satu deployment melayani <strong>banyak toko</strong> (minuman, kapittal, sallang-sallang, hafidz-dev, …). Toko dipilih dari field <code>request_from</code> di body request.</li>
+        <li>Fitur: create / update / delete alamat, set default address, dan simpan KrisFlyer ID ke metafield customer.</li>
+        <li>Alamat biasanya datang dari Google Maps / Geocoding di frontend, lalu di-mapping ke format <code>MailingAddressInput</code> Shopify (termasuk normalisasi nama provinsi Indonesia).</li>
+      </ul>
+    </section>
+
+    <!-- 2 -->
+    <section id="arsitektur">
+      <h2><span class="num">2.</span>Arsitektur</h2>
+      <p class="lead">Gambaran besar: siapa memanggil siapa.</p>
+      <div class="card">
+        <script type="text/x-mermaid">
+flowchart LR
+  subgraph Clients["Client"]
+    T1["Theme minuman.com"]
+    T2["Theme kptll.com (kapittal)"]
+    T3["Theme toko lain *.myshopify.com"]
+    M["Mobile app / server / curl (tanpa Origin)"]
+  end
+
+  subgraph Vercel["Vercel — server.js (Express)"]
+    C["CORS middleware"]
+    J["express.json()"]
+    TM["tenantMiddleware → req.storeConfig"]
+    RA["routes/address.js"]
+    RC["routes/customer.js"]
+    G["utils/shopifyGraphQL.js"]
+    P["utils/indonesiaProvinces.js"]
+  end
+
+  subgraph Shopify["Shopify Admin GraphQL API"]
+    S1[("minumancom.myshopify.com")]
+    S2[("kapitall-jakarta.myshopify.com")]
+    S3[("store lain …")]
+  end
+
+  T1 & T2 & T3 & M -->|"POST JSON + request_from"| C
+  C --> J --> TM
+  TM -->|"/api/address/*"| RA
+  TM -->|"/api/customer/*"| RC
+  RA --> G
+  RC --> G
+  G -.->|"normalize province"| P
+  G -->|"X-Shopify-Access-Token per store"| S1
+  G --> S2
+  G --> S3
+        </script>
+        <div class="diagram"></div>
+      </div>
+    </section>
+
+    <!-- 3 -->
+    <section id="lifecycle">
+      <h2><span class="num">3.</span>Request lifecycle</h2>
+      <p class="lead">Urutan yang dilewati setiap request ke <code>/api/*</code>. Semua endpoint bisnis memakai method <code>POST</code>.</p>
+      <div class="card">
+        <script type="text/x-mermaid">
+sequenceDiagram
+  autonumber
+  participant B as Browser / App
+  participant CORS as CORS middleware
+  participant TM as tenantMiddleware
+  participant R as Route handler
+  participant G as shopifyGraphQL.js
+  participant S as Shopify Admin API
+
+  B->>CORS: OPTIONS (preflight, hanya browser)
+  CORS-->>B: 204 + Access-Control-* headers
+  B->>CORS: POST /api/... { request_from, email, ... }
+  CORS->>TM: next()
+  TM->>TM: resolveTenant(request_from)
+  alt request_from tidak dikenal
+    TM-->>B: 403 Access denied
+  else dikenal / kosong (default minuman)
+    TM->>R: req.storeConfig = { token, shop, apiVersion, storeName }
+    R->>R: Validasi body (400 jika kurang)
+    R->>G: findCustomerByEmail(email, storeConfig)
+    G->>S: query customers(email:...)
+    S-->>G: customer + addresses
+    R->>G: mutation (create / update / delete / metafieldsSet)
+    G->>S: POST /admin/api/{version}/graphql.json
+    S-->>G: data + userErrors
+    alt ada userErrors
+      R-->>B: 400 { success:false, error, userErrors }
+    else sukses
+      R-->>B: 200 { success:true, ... }
+    end
+  end
+        </script>
+        <div class="diagram"></div>
+      </div>
+    </section>
+
+    <!-- 4 -->
+    <section id="tenant">
+      <h2><span class="num">4.</span>Multi-tenant (pemilihan toko)</h2>
+      <p class="lead">Toko ditentukan dari <code>req.body.request_from</code>. Peta tenant dibangun <strong>sekali saat server start</strong> dari environment variable (<code>utils/tenantResolver.js</code>).</p>
+      <div class="card">
+        <script type="text/x-mermaid">
+flowchart TD
+  A["Request masuk"] --> B{"body.request_from ada?"}
+  B -->|"Tidak / kosong"| D["DEFAULT_STORE (minuman)<br/>SHOPIFY_ACCESS_TOKEN + SHOP + API_VERSION"]
+  B -->|"Ya"| C{"Cocok dengan salah satu<br/>nilai REQUEST_FROM_*?"}
+  C -->|"Ya"| E["Config tenant SUFFIX:<br/>SHOPIFY_ACCESS_TOKEN_SUFFIX<br/>SHOP_SUFFIX<br/>API_VERSION_SUFFIX (fallback API_VERSION → 2026-01)"]
+  C -->|"Tidak"| F["403 Access denied: unknown store"]
+  D --> G["req.storeConfig"]
+  E --> G
+  G --> H["Route handler pakai storeConfig<br/>untuk semua call ke Shopify"]
+        </script>
+        <div class="diagram"></div>
+      </div>
+
+      <h3>Konvensi env var per tenant</h3>
+      <p>Setiap tenant punya satu <strong>SUFFIX</strong> (mis. <code>KAPITTALL</code>). Semua variabel tenant itu memakai suffix yang sama:</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Variabel</th><th>Fungsi</th><th>Contoh</th></tr></thead>
+          <tbody>
+            <tr><td><code>REQUEST_FROM_SUFFIX</code></td><td>Nilai <code>request_from</code> yang dikirim frontend. <strong>Wajib</strong> — tanpa ini tenant tidak terdaftar.</td><td><code>kapittal</code></td></tr>
+            <tr><td><code>SHOPIFY_ACCESS_TOKEN_SUFFIX</code></td><td>Admin API access token toko tersebut.</td><td><code>shpat_…</code></td></tr>
+            <tr><td><code>SHOP_SUFFIX</code></td><td>Domain myshopify toko (untuk URL GraphQL + CORS).</td><td><code>kapitall-jakarta.myshopify.com</code></td></tr>
+            <tr><td><code>DOMAIN_SUFFIX</code></td><td>Opsional. Daftar domain custom (pisah koma) untuk allowlist CORS. Apex domain otomatis juga mengizinkan <code>www.</code>.</td><td><code>kptll.com,kapitall-jakarta.myshopify.com</code></td></tr>
+            <tr><td><code>API_VERSION_SUFFIX</code></td><td>Opsional. Versi Admin API.</td><td><code>2026-01</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Toko default (minuman) memakai variabel tanpa suffix: <code>SHOPIFY_ACCESS_TOKEN</code>, <code>SHOP</code>, <code>API_VERSION</code>. Lihat <code>.env.example</code>.</p>
+    </section>
+
+    <!-- 5 -->
+    <section id="cors">
+      <h2><span class="num">5.</span>CORS</h2>
+      <p class="lead">Allowlist dibangun saat start dari <code>STATIC_ORIGINS</code> (minuman.com) + semua <code>SHOP_*</code> + semua <code>DOMAIN_*</code> (<code>server.js</code>).</p>
+      <div class="card">
+        <script type="text/x-mermaid">
+flowchart TD
+  A["Request masuk"] --> B{"Header Origin ada?"}
+  B -->|"Tidak (mobile app, curl, server)"| OK["Izinkan<br/>Access-Control-Allow-Origin: *"]
+  B -->|"Ya"| C{"Origin ada di ALLOWED_ORIGINS?"}
+  C -->|"Ya"| OK2["Izinkan<br/>Access-Control-Allow-Origin: origin"]
+  C -->|"Tidak"| D{"Origin berakhiran .myshopify.com?"}
+  D -->|"Ya"| OK2
+  D -->|"Tidak"| X["Header Allow-Origin tidak diset<br/>→ browser memblokir response"]
+  OK --> M{"Method OPTIONS?"}
+  OK2 --> M
+  X --> M
+  M -->|"Ya"| P["204 (preflight selesai)"]
+  M -->|"Tidak"| N["Lanjut ke express.json() → route"]
+        </script>
+        <div class="diagram"></div>
+      </div>
+      <div class="callout"><strong>Ingat:</strong> CORS hanya proteksi di browser. Request tanpa <code>Origin</code> (curl, Postman, app) selalu lolos, dan request dari origin yang tidak diizinkan tetap <em>diproses</em> server — hanya browser yang menolak membaca response-nya.</div>
+    </section>
+
+    <!-- 6 -->
+    <section id="endpoints">
+      <h2><span class="num">6.</span>Daftar endpoint</h2>
+      <p class="lead">Semua endpoint <code>/api/*</code> menerima <code>request_from</code> opsional di body. Response selalu berbentuk <code>{ success, ... }</code>.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Method &amp; path</th><th>Body utama</th><th>Shopify call</th><th>Hasil</th></tr></thead>
+          <tbody>
+            <tr><td><code>GET /</code></td><td>—</td><td>—</td><td>Health check <code>{ status: "ok" }</code></td></tr>
+            <tr><td><code>GET /mermaid</code></td><td>—</td><td>—</td><td>Halaman ini</td></tr>
+            <tr><td><code>POST /api/address/save</code></td><td><code>email</code>, <code>address.formatted</code>, opsional <code>action: "update"</code> + <code>addressId</code></td><td><code>customerAddressCreate</code> (+ <code>customerUpdateDefaultAddress</code> jika belum punya default) atau <code>customerAddressUpdate</code></td><td><code>action: "created" | "updated"</code></td></tr>
+            <tr><td><code>POST /api/address/update</code></td><td><code>email</code>, <code>addressId</code>, <code>address</code></td><td><code>customerAddressUpdate</code></td><td>Alamat terbaru</td></tr>
+            <tr><td><code>POST /api/address/delete</code></td><td><code>email</code>, <code>addressId</code></td><td><code>customerAddressDelete</code></td><td><code>deletedId</code></td></tr>
+            <tr><td><code>POST /api/address/set-default</code></td><td><code>email</code>, <code>addressId</code></td><td><code>customerUpdateDefaultAddress</code></td><td><code>action: "default_updated"</code></td></tr>
+            <tr><td><code>POST /api/customer/krisflyer</code></td><td><code>krisflyer</code>, <code>customerId</code> atau <code>email</code></td><td><code>metafieldsSet</code> → <code>my_fields.krisflyer</code></td><td>Metafield tersimpan</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <h3>Status code</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Code</th><th>Arti</th></tr></thead>
+          <tbody>
+            <tr><td><code>400</code></td><td>Field wajib tidak ada, atau Shopify mengembalikan <code>userErrors</code> (mis. "Province is invalid").</td></tr>
+            <tr><td><code>403</code></td><td><code>request_from</code> tidak dikenal.</td></tr>
+            <tr><td><code>404</code></td><td>Customer tidak ditemukan di toko tersebut, atau <code>addressId</code> bukan milik customer.</td></tr>
+            <tr><td><code>500</code></td><td>Error tak terduga / Shopify HTTP non-2xx (token salah, network, dll).</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <h3>Contoh request</h3>
+<pre class="code">curl -X POST https://backend-address-minuman.vercel.app/api/address/save \
+  -H "Content-Type: application/json" \
+  -d '{
+    "request_from": "kapittal",
+    "email": "customer@example.com",
+    "address": {
+      "formatted": "Jl. Raya Kuta No.1",
+      "district": "Kuta",
+      "city": "Badung",
+      "province": "Bali",
+      "country": "Indonesia",
+      "zip": "80361",
+      "phone": "+628123456789",
+      "extra": "Lantai 3, dekat lobby"
+    }
+  }'</pre>
+    </section>
+
+    <!-- 7 -->
+    <section id="flow-save">
+      <h2><span class="num">7.</span>Flow <code>POST /api/address/save</code></h2>
+      <p class="lead">Endpoint utama dari theme. Default-nya <em>create</em>; jadi <em>update</em> kalau dikirim <code>action: "update"</code> + <code>addressId</code>.</p>
+      <div class="card">
+        <script type="text/x-mermaid">
+sequenceDiagram
+  autonumber
+  participant F as Theme / App
+  participant R as /api/address/save
+  participant G as shopifyGraphQL.js
+  participant S as Shopify
+
+  F->>R: { email, address, action?, addressId? }
+  R->>R: email & address.formatted wajib (400)
+  R->>G: findCustomerByEmail
+  G->>S: customers(first:1, query:"email:...")
+  S-->>G: customer / kosong
+  alt customer tidak ada
+    R-->>F: 404 Customer not found
+  else action == "update" dan addressId ada
+    R->>G: updateCustomerAddress(customer.id, addressId, address)
+    G->>S: customerAddressUpdate
+    S-->>R: address / userErrors
+    R-->>F: 200 action:"updated" (atau 400)
+  else create (default)
+    R->>G: createCustomerAddress(customer.id, address)
+    G->>S: customerAddressCreate
+    S-->>R: newAddress / userErrors
+    opt customer belum punya defaultAddress
+      R->>G: updateCustomerDefaultAddress(newAddress.id)
+      G->>S: customerUpdateDefaultAddress
+    end
+    R-->>F: 200 action:"created" (atau 400)
+  end
+        </script>
+        <div class="diagram"></div>
+      </div>
+    </section>
+
+    <!-- 8 -->
+    <section id="flow-address-id">
+      <h2><span class="num">8.</span>Flow <code>/update</code>, <code>/delete</code>, <code>/set-default</code></h2>
+      <p class="lead">Ketiganya memakai pola yang sama: cari customer, cocokkan <code>addressId</code> dengan daftar alamat milik customer (bisa numeric ID atau GID), baru jalankan mutation.</p>
+      <div class="card">
+        <script type="text/x-mermaid">
+flowchart TD
+  A["POST { email, addressId, address? }"] --> V{"Field wajib lengkap?"}
+  V -->|"Tidak"| E400["400 ... is required"]
+  V -->|"Ya"| F["findCustomerByEmail(email, storeConfig)"]
+  F --> C{"Customer ketemu?"}
+  C -->|"Tidak"| E404a["404 Customer not found"]
+  C -->|"Ya"| M["Cari di customer.addresses:<br/>id == addressId<br/>atau id berakhiran /addressId<br/>atau id mengandung /addressId?"]
+  M --> MM{"Ketemu?"}
+  MM -->|"Tidak"| E404b["404 Address not found for this customer"]
+  MM -->|"Ya"| W{"Endpoint"}
+  W -->|"/update"| U["customerAddressUpdate"]
+  W -->|"/delete"| D["customerAddressDelete"]
+  W -->|"/set-default"| SD["customerUpdateDefaultAddress"]
+  U & D & SD --> UE{"userErrors / errors?"}
+  UE -->|"Ya"| E400b["400 + pesan dari Shopify"]
+  UE -->|"Tidak"| OK["200 success:true"]
+        </script>
+        <div class="diagram"></div>
+      </div>
+      <p>Pengecekan kepemilikan ini mencegah satu customer mengubah alamat customer lain lewat <code>addressId</code> sembarang.</p>
+    </section>
+
+    <!-- 9 -->
+    <section id="flow-krisflyer">
+      <h2><span class="num">9.</span>Flow <code>POST /api/customer/krisflyer</code></h2>
+      <p class="lead">Dipanggil dari halaman cart di theme untuk menyimpan KrisFlyer ID ke metafield <code>my_fields.krisflyer</code> (<code>single_line_text_field</code>).</p>
+      <div class="card">
+        <script type="text/x-mermaid">
+flowchart TD
+  A["POST { krisflyer, customerId?, email? }"] --> K{"krisflyer kosong?"}
+  K -->|"Ya"| E1["400 krisflyer is required"]
+  K -->|"Tidak"| CI{"customerId ada?"}
+  CI -->|"Ya"| G["Ambil digit saja →<br/>gid://shopify/Customer/ID"]
+  CI -->|"Tidak"| EM{"email ada?"}
+  EM -->|"Tidak"| E2["400 customerId or email is required"]
+  EM -->|"Ya"| FC["findCustomerByEmail"]
+  FC --> FF{"Ketemu?"}
+  FF -->|"Tidak"| E3["404 Customer not found"]
+  FF -->|"Ya"| G2["ownerId = customer.id"]
+  G --> MS["metafieldsSet<br/>namespace my_fields, key krisflyer"]
+  G2 --> MS
+  MS --> UE{"userErrors?"}
+  UE -->|"Ya"| E4["400"]
+  UE -->|"Tidak"| OK["200 { success, metafield }"]
+        </script>
+        <div class="diagram"></div>
+      </div>
+    </section>
+
+    <!-- 10 -->
+    <section id="mapping">
+      <h2><span class="num">10.</span>Mapping alamat ke Shopify</h2>
+      <p class="lead"><code>createCustomerAddress</code> dan <code>updateCustomerAddress</code> di <code>utils/shopifyGraphQL.js</code> mengubah payload frontend menjadi <code>MailingAddressInput</code>.</p>
+      <div class="card">
+        <script type="text/x-mermaid">
+flowchart TD
+  A["address dari frontend"] --> B{"Ada district / city / province?"}
+  B -->|"Ya — mode terstruktur (disarankan)"| S["address1 = formatted<br/>address2 = district<br/>city, province, country, zip dari body"]
+  B -->|"Tidak — hanya formatted"| P["parseFormattedAddress(formatted)<br/>split koma dari belakang:<br/>country, 'Province ZIP', city, sisanya address1"]
+  S --> X{"extra ada?"}
+  P --> X
+  X -->|"Ya"| X2["address1 = address1 + ' | ' + extra"]
+  X -->|"Tidak"| Y
+  X2 --> Y{"country mengandung 'Indonesia'?"}
+  Y -->|"Ya"| N["normalizeIndonesianProvince()<br/>mis. 'Daerah Khusus Ibukota Jakarta' → 'Jakarta'<br/>'Sumatera Utara' → 'North Sumatra'"]
+  Y -->|"Tidak"| Z["province apa adanya"]
+  N --> OUT["MailingAddressInput → Shopify"]
+  Z --> OUT
+        </script>
+        <div class="diagram"></div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Field Shopify</th><th>Mode terstruktur</th><th>Mode formatted saja</th></tr></thead>
+          <tbody>
+            <tr><td><code>address1</code></td><td><code>formatted</code> (+ <code>" | " + extra</code>)</td><td>Bagian depan formatted (+ extra)</td></tr>
+            <tr><td><code>address2</code></td><td><code>district</code></td><td>kosong</td></tr>
+            <tr><td><code>city</code></td><td><code>city</code></td><td>Bagian ke-3 dari belakang</td></tr>
+            <tr><td><code>province</code></td><td><code>province</code> (dinormalisasi)</td><td>Teks sebelum kode pos (dinormalisasi)</td></tr>
+            <tr><td><code>zip</code></td><td><code>zip</code></td><td>4–6 digit di akhir bagian province</td></tr>
+            <tr><td><code>country</code></td><td><code>country</code> atau <code>Indonesia</code></td><td>Bagian terakhir atau <code>Indonesia</code></td></tr>
+            <tr><td><code>phone</code></td><td colspan="2">Create: dikirim hanya jika ada. Update: selalu dikirim (string kosong jika tidak ada). Update juga mengirim <code>firstName</code>, <code>lastName</code>, <code>company</code>.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p><strong>Kenapa normalisasi provinsi?</strong> Shopify memvalidasi <code>province</code> terhadap daftar tetap per negara. Nama dari Google Geocoding sering tidak sama persis, sehingga mutation gagal dengan "Province is invalid". Provinsi Papua hasil pemekaran 2022 dipetakan ke provinsi induknya. Daftar &amp; alias ada di <code>utils/indonesiaProvinces.js</code>.</p>
+    </section>
+
+    <!-- 11 -->
+    <section id="files">
+      <h2><span class="num">11.</span>Struktur file</h2>
+<pre class="code">server.js                     Entry point: CORS, express.json, mount routes, /mermaid, listen
+middleware/tenantMiddleware.js  request_from → req.storeConfig (atau 403)
+utils/tenantResolver.js       Bangun TENANT_MAP dari env, DEFAULT_STORE, getAllowedShops() untuk CORS
+utils/shopifyGraphQL.js       Wrapper fetch Admin GraphQL + semua query/mutation + parsing alamat
+utils/indonesiaProvinces.js   Daftar provinsi Shopify + alias → normalizeIndonesianProvince()
+routes/address.js             /save, /set-default, /update, /delete
+routes/customer.js            /krisflyer
+docs/mermaid.html             Halaman dokumentasi ini
+vercel.json                   Semua path diarahkan ke server.js (@vercel/node)
+.env.example                  Template env untuk default store + tenant</pre>
+    </section>
+
+    <!-- 12 -->
+    <section id="new-merchant">
+      <h2><span class="num">12.</span>Cara menambah merchant / toko baru</h2>
+      <div class="card">
+        <script type="text/x-mermaid">
+flowchart LR
+  A["Buat custom app di Shopify admin toko baru<br/>scope: read/write customers"] --> B["Ambil Admin API access token"]
+  B --> C["Tentukan SUFFIX, mis. TOKO_BARU"]
+  C --> D["Tambah env di Vercel:<br/>REQUEST_FROM_TOKO_BARU<br/>SHOPIFY_ACCESS_TOKEN_TOKO_BARU<br/>SHOP_TOKO_BARU<br/>DOMAIN_TOKO_BARU (opsional)"]
+  D --> E["Redeploy<br/>(env dibaca saat start)"]
+  E --> F["Theme toko baru kirim<br/>request_from: nilai REQUEST_FROM_TOKO_BARU"]
+        </script>
+        <div class="diagram"></div>
+      </div>
+      <ol class="steps">
+        <li>Di Shopify admin toko baru, buat custom app dengan scope customer yang sama dengan toko lain (lihat <code>SCOPES</code>), lalu install dan salin Admin API token.</li>
+        <li>Pilih SUFFIX huruf besar (mis. <code>TOKO_BARU</code>) dan tambahkan env var sesuai tabel di bagian <a href="#tenant">Multi-tenant</a>, di <code>.env</code> lokal dan di Vercel project settings.</li>
+        <li>Jika storefront memakai custom domain, isi <code>DOMAIN_TOKO_BARU</code> supaya lolos CORS.</li>
+        <li><strong>Redeploy.</strong> <code>TENANT_MAP</code> dan allowlist CORS hanya dibangun saat server start.</li>
+        <li>Di theme toko baru, kirim <code>"request_from": "&lt;nilai REQUEST_FROM_TOKO_BARU&gt;"</code> di setiap request.</li>
+        <li>Tes: panggil <code>/api/address/save</code> dengan email customer yang ada di toko itu. Log Vercel akan menampilkan <code>[Address][toko_baru]</code>.</li>
+      </ol>
+    </section>
+
+    <!-- 13 -->
+    <section id="run">
+      <h2><span class="num">13.</span>Run lokal &amp; deploy</h2>
+<pre class="code">cp .env.example .env    # isi token &amp; domain
+npm install
+npm run dev             # nodemon server.js → http://localhost:3000
+open http://localhost:3000/mermaid</pre>
+      <ul class="notes">
+        <li><strong>Production:</strong> <code>https://backend-address-minuman.vercel.app</code>. Deploy lewat Vercel (<code>vercel.json</code> → <code>@vercel/node</code>, semua route ke <code>server.js</code>).</li>
+        <li>Env var diatur di Vercel project settings; perubahan env butuh redeploy.</li>
+        <li>Log semua request dan payload GraphQL ada di Vercel → Functions logs (prefix <code>[Address]</code>, <code>[Customer]</code>, <code>[ShopifyGQL]</code>).</li>
+        <li>Tidak ada test otomatis — verifikasi manual pakai curl / Postman ke toko dev (<code>hafidz-dev</code>).</li>
+      </ul>
+    </section>
+
+    <!-- 14 -->
+    <section id="gotchas">
+      <h2><span class="num">14.</span>Catatan penting untuk maintainer</h2>
+      <ul class="notes">
+        <li><strong>Tidak ada autentikasi.</strong> Endpoint hanya butuh <code>email</code> (+ <code>request_from</code>, yang terlihat di JS theme). Siapa pun yang tahu email customer bisa membuat / mengubah / menghapus alamatnya. Jika butuh lebih aman, pertimbangkan verifikasi via Shopify App Proxy (HMAC) atau customer access token.</li>
+        <li><strong><code>/save</code> mode update tidak cek kepemilikan <code>addressId</code></strong> seperti <code>/update</code>. Mutation tetap mengirim <code>customerId</code>, jadi Shopify yang menolak jika tidak cocok. Untuk update dari kode baru, lebih aman pakai <code>/api/address/update</code>.</li>
+        <li>Default address hanya diset otomatis saat create <strong>jika customer belum punya default</strong>. Untuk ganti default, panggil <code>/set-default</code>.</li>
+        <li><code>findCustomerByEmail</code> memakai <code>first: 1</code> — jika ada duplikat email di satu toko, yang pertama dipakai.</li>
+        <li>CORS hanya mengizinkan method <code>GET, POST, OPTIONS</code>. Kalau menambah endpoint <code>PUT</code>/<code>DELETE</code>, update header di <code>server.js</code>.</li>
+        <li>Semua origin <code>*.myshopify.com</code> diizinkan (termasuk toko yang bukan tenant), tetapi tanpa <code>request_from</code> yang valid mereka hanya bisa mengenai toko default.</li>
+        <li>Log mencetak payload alamat lengkap (PII) ke Vercel logs. Pertimbangkan dikurangi jika ada concern privasi.</li>
+        <li>README.md hanya mendokumentasikan <code>/save</code> dan <code>/set-default</code>; halaman ini lebih lengkap untuk endpoint <code>/update</code>, <code>/delete</code>, dan <code>/krisflyer</code>.</li>
+      </ul>
+    </section>
+  </main>
+</div>
+
+<script type="module">
+  import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
+
+  const root = document.documentElement;
+  const mq = window.matchMedia('(prefers-color-scheme: dark)');
+  const blocks = Array.from(document.querySelectorAll('script[type="text/x-mermaid"]'));
+
+  function getStoredTheme() {
+    try { return localStorage.getItem('mermaid-docs-theme'); } catch (e) { return null; }
+  }
+  function storeTheme(value) {
+    try { localStorage.setItem('mermaid-docs-theme', value); } catch (e) { /* ignore */ }
+  }
+  function isDark() {
+    const forced = root.getAttribute('data-theme');
+    if (forced) return forced === 'dark';
+    return mq.matches;
+  }
+
+  // Add a collapsible "source" under each diagram so it can be copied into other docs.
+  blocks.forEach((el) => {
+    const target = el.nextElementSibling;
+    target.innerHTML = '<div class="loading">Rendering diagram…</div>';
+    const details = document.createElement('details');
+    details.className = 'src';
+    details.innerHTML = '<summary>Lihat source Mermaid</summary>';
+    const pre = document.createElement('pre');
+    pre.className = 'code';
+    pre.textContent = el.textContent.trim();
+    details.appendChild(pre);
+    target.after(details);
+  });
+
+  let renderId = 0;
+  async function renderAll() {
+    const run = ++renderId;
+    mermaid.initialize({
+      startOnLoad: false,
+      securityLevel: 'strict',
+      theme: isDark() ? 'dark' : 'neutral',
+      fontFamily: getComputedStyle(document.body).fontFamily,
+      flowchart: { curve: 'basis', htmlLabels: true },
+      sequence: { mirrorActors: false },
+    });
+    for (let i = 0; i < blocks.length; i++) {
+      const target = blocks[i].nextElementSibling;
+      try {
+        const { svg } = await mermaid.render('diagram-' + run + '-' + i, blocks[i].textContent.trim());
+        if (run !== renderId) return;
+        target.innerHTML = svg;
+      } catch (err) {
+        target.innerHTML = '';
+        const pre = document.createElement('pre');
+        pre.className = 'err';
+        pre.textContent = 'Gagal render diagram: ' + (err && err.message ? err.message : err);
+        target.appendChild(pre);
+      }
+    }
+  }
+
+  const stored = getStoredTheme();
+  if (stored === 'dark' || stored === 'light') root.setAttribute('data-theme', stored);
+
+  document.getElementById('themeToggle').addEventListener('click', () => {
+    const next = isDark() ? 'light' : 'dark';
+    root.setAttribute('data-theme', next);
+    storeTheme(next);
+    renderAll();
+  });
+  mq.addEventListener('change', () => { if (!root.getAttribute('data-theme')) renderAll(); });
+
+  renderAll();
+</script>
+</body>
+</html>
